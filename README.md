@@ -31,12 +31,22 @@ The executable is `target/release/tap-autoclicker` (`.exe` on Windows). The firs
 
 Clicks follow the current cursor position. The counter resets for each session. Settings are locked while running. Closing the window stops the worker. Intervals are best-effort and include input backend overhead; this is not a precision timing tool.
 
+### Key macros
+
+1. Switch to **Key macro** and press **Record**.
+2. Type the keys or shortcuts to repeat while Tap has focus, for example `Ctrl+C → Tab → Ctrl+V`. Every key is captured, including Tab, Escape, and Enter.
+3. Press **Stop recording** (or the start / stop key). The macro is shown step by step.
+4. Choose **Once**, **Count**, or **Until stopped**, and a pause between runs.
+5. Press **Play macro**, then focus the target app during the three-second countdown.
+
+Macros replay with their recorded timing, starting from the first key. Keys are recorded only in Tap's window, so no global keyboard capture or extra permissions are needed. Shortcuts your desktop handles itself, like the start / stop key, can't be recorded. Stopping playback releases any keys the macro still holds. The macro is kept until you record a new one or close Tap.
+
 ## Platform support
 
 - **Windows:** native input injection and global F6 shortcut.
 - **macOS:** input injection requires granting Accessibility permission to the app or launching terminal in System Settings. Global shortcuts may also require permission.
 - **Linux / X11:** input through the Rust X11 backend; global F6 shortcut.
-- **Linux / Wayland (niri and Hyprland):** native clicks through `wlr-virtual-pointer`, with automatic compositor shortcuts for global start/stop. Requires [niri 25.02 or newer](https://github.com/niri-wm/niri/releases/tag/v25.02), or Hyprland with the virtual pointer protocol enabled. Other compositors exposing the same protocol may also work. Unsupported compositors report an error instead of silently falling back to XWayland. No root access or input helper daemon is required.
+- **Linux / Wayland (niri and Hyprland):** native clicks through `wlr-virtual-pointer` and key macros through `virtual-keyboard`, with automatic compositor shortcuts for global start/stop. Requires [niri 25.02 or newer](https://github.com/niri-wm/niri/releases/tag/v25.02), or Hyprland with the virtual pointer protocol enabled. Other compositors exposing the same protocol may also work. Unsupported compositors report an error instead of silently falling back to XWayland. No root access or input helper daemon is required.
 
 The app reports shortcut availability, invalid settings, and input errors in the window. Release 0.0.2 was built locally: Linux on an isolated Ubuntu 22.04 userspace, and Windows through cargo-xwin targeting MSVC. Both packages were checked for startup on Linux (the Windows executable under Wine). Native Windows interaction has not been verified. macOS builds are not included.
 
@@ -59,7 +69,7 @@ cargo clippy --all-targets -- -D warnings
 cargo test
 ```
 
-`ui/app.slint` defines the interface. `src/main.rs` connects callbacks, global shortcuts, and UI updates. `src/engine.rs` owns the click worker and interruptible timing. `src/input/wayland.rs` provides the native Wayland pointer backend, and `src/control.rs` handles compositor shortcut commands. `src/shortcuts.rs` and `src/compositor.rs` check and register global shortcuts. Tests use injected clicks and local test sockets; they never inject real mouse input.
+`ui/app.slint` defines the interface. `src/main.rs` connects callbacks, global shortcuts, and UI updates. `src/engine/` owns the input worker and interruptible timing: `clicker.rs` for clicking and `player.rs` for macro playback. `src/macros.rs` defines recorded key macros. `src/input/wayland.rs` and `src/input/virtual_keyboard.rs` provide the native Wayland pointer and keyboard backends, and `src/control.rs` handles compositor shortcut commands. `src/shortcuts.rs` and `src/compositor.rs` check and register global shortcuts. Tests use injected clicks and keys and local test sockets; they never inject real mouse or keyboard input.
 
 Built with [Slint](https://slint.dev/) and [Enigo](https://github.com/enigo-rs/enigo). This project declares GPL-3.0-only; review Slint's licensing terms before distributing under other terms.
 

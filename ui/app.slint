@@ -14,8 +14,10 @@ component Choice inherits Rectangle {
     forward-focus: keyboard;
     Text { text: label; color: selected ? #ffffff : #65655e; font-size: 13px; horizontal-alignment: center; vertical-alignment: center; }
     touch := TouchArea { enabled: root.enabled; mouse-cursor: pointer; clicked => { keyboard.focus(); root.chosen(); } }
+    // Focus is set explicitly on click; focus-on-click would swallow the first press.
     keyboard := FocusScope {
         enabled: root.enabled;
+        focus-on-click: false;
         key-pressed(event) => {
             if event.text == " " || event.text == "\n" { root.chosen(); return accept; }
             return reject;
@@ -32,8 +34,8 @@ export component AppWindow inherits Window {
     icon: @image-url("../assets/icon.svg");
     min-width: 420px;
     max-width: 420px;
-    min-height: root.shortcut-prompt ? 800px : 650px;
-    max-height: root.shortcut-prompt ? 800px : 650px;
+    min-height: root.shortcut-prompt ? 862px : 712px;
+    max-height: root.shortcut-prompt ? 862px : 712px;
     background: #f7f6f2;
     default-font-family: "DejaVu Sans";
     default-font-size: 13px;
@@ -41,17 +43,34 @@ export component AppWindow inherits Window {
     in-out property <int> mouse-button: 0;
     in-out property <bool> limited: false;
     in-out property <int> limit: 100;
+    // 0: clicker, 1: key macro.
+    in-out property <int> mode: 0;
+    // Key macro playback: 0 once, 1 a number of runs, 2 until stopped.
+    in-out property <int> macro-repeat: 0;
+    in-out property <int> macro-runs: 5;
+    in-out property <string> pause-text: "1000";
+    in property <bool> recording: false;
+    in property <string> macro-keys;
+    in property <string> macro-summary;
     in property <bool> running: false;
     in property <int> countdown: 0;
     in property <string> clicks: "0";
     in property <string> status: "Ready when you are";
-    in property <string> notice;
+    in-out property <string> notice;
     in property <bool> hotkey-available: false;
     in property <string> hotkey-label;
     in-out property <bool> shortcut-prompt: false;
     in property <string> shortcut-error;
     callback set-shortcut(string);
     callback toggle;
+    // Starts or stops recording keys typed in this window.
+    callback record;
+    callback record-key(string, bool);
+    property <bool> busy: root.running || root.recording;
+    property <string> main-action: root.recording ? "Stop recording"
+        : root.running && root.countdown > 0 ? "Cancel · " + root.countdown
+        : root.running ? (root.mode == 1 ? "Stop macro" : "Stop clicking")
+        : root.mode == 1 ? "Play macro" : "Start clicking";
     forward-focus: focus;
 
     focus := FocusScope {
@@ -77,7 +96,20 @@ export component AppWindow inherits Window {
             Rectangle { horizontal-stretch: 1; }
             Text { text: "AUTOCLICKER"; color: #8c8c83; font-size: 9px; letter-spacing: 1.3px; vertical-alignment: center; }
         }
-        Rectangle { height: 30px; }
+        Rectangle { height: 24px; }
+        Rectangle {
+            height: 40px; background: #eeede7; border-radius: 8px;
+            HorizontalLayout { padding: 4px; spacing: 3px;
+                for label[index] in ["Clicker", "Key macro"] : Choice {
+                    height: 32px;
+                    label: label; selected: root.mode == index; enabled: !root.busy;
+                    chosen => { root.mode = index; root.notice = ""; }
+                }
+            }
+        }
+        Rectangle { height: 24px; }
+        if root.mode == 0 : VerticalLayout {
+        spacing: 0px;
         HorizontalLayout {
             height: 20px;
             Text { text: "CLICK INTERVAL"; color: #77776f; font-size: 10px; font-weight: 600; letter-spacing: 1.3px; }
@@ -141,6 +173,115 @@ export component AppWindow inherits Window {
             }
             if root.limited : SpinBox { width: 104px; minimum: 1; maximum: 1000000; value <=> root.limit; enabled: !root.running; accessible-label: "Number of clicks"; }
         }
+        }
+        if root.mode == 1 : VerticalLayout {
+        spacing: 0px;
+        HorizontalLayout {
+            height: 20px;
+            Text { text: "KEY MACRO"; color: #77776f; font-size: 10px; font-weight: 600; letter-spacing: 1.3px; }
+            Rectangle { horizontal-stretch: 1; }
+            Text { text: root.macro-summary; color: #8c8c83; font-size: 10px; }
+        }
+        Rectangle { height: 10px; }
+        Rectangle {
+            height: 132px; background: #ffffff; border-radius: 10px; border-width: 1px;
+            border-color: root.recording ? #ee6440 : #deded5;
+            VerticalLayout {
+                padding: 16px; spacing: 12px;
+                Text {
+                    vertical-stretch: 1;
+                    text: root.macro-keys != "" ? root.macro-keys : root.recording ? "Type the keys to repeat…" : "Nothing recorded yet";
+                    color: root.macro-keys != "" ? #252522 : #a3a398; font-size: 17px;
+                    wrap: word-wrap; overflow: elide; vertical-alignment: center;
+                }
+                HorizontalLayout {
+                    height: 34px; spacing: 10px;
+                    Rectangle {
+                        width: 150px; border-radius: 8px;
+                        background: root.recording ? #252522 : record-touch.has-hover && !root.running ? #e9e7e1 : #eeede7;
+                        opacity: root.running ? 0.45 : 1;
+                        border-width: record-keyboard.has-focus ? 2px : 0px;
+                        border-color: #ee6440;
+                        HorizontalLayout {
+                            padding-left: 12px; padding-right: 12px; spacing: 8px; alignment: center;
+                            Rectangle { width: 8px; height: 8px; y: 13px; border-radius: 4px; background: #ee6440; }
+                            Text { text: root.recording ? "Stop recording" : root.macro-keys != "" ? "Record again" : "Record"; color: root.recording ? #ffffff : #252522; font-size: 12px; font-weight: 600; vertical-alignment: center; }
+                        }
+                        record-touch := TouchArea {
+                            enabled: !root.running; mouse-cursor: pointer;
+                            clicked => { root.record(); if root.recording { recorder.focus(); } }
+                        }
+                        record-keyboard := FocusScope {
+                            enabled: !root.running;
+                            focus-on-click: false;
+                            key-pressed(event) => {
+                                if event.text == " " || event.text == "\n" { root.record(); if root.recording { recorder.focus(); } return accept; }
+                                return reject;
+                            }
+                        }
+                        accessible-role: button;
+                        accessible-label: root.recording ? "Stop recording" : "Record keys";
+                        accessible-action-default => { if !root.running { root.record(); } }
+                    }
+                    Text { text: root.recording ? "Recording in this window" : ""; color: #a4482d; font-size: 11px; vertical-alignment: center; }
+                }
+            }
+            // Holds focus while recording so every key, including Tab and Escape, is captured.
+            recorder := FocusScope {
+                focus-on-click: false;
+                key-pressed(event) => {
+                    if !root.recording { return reject; }
+                    // Auto-repeat is left to the target app; repeats may also report a
+                    // different character once Shift is released.
+                    if !event.repeat { root.record-key(event.text, true); }
+                    return accept;
+                }
+                key-released(event) => {
+                    if !root.recording { return reject; }
+                    root.record-key(event.text, false);
+                    return accept;
+                }
+            }
+        }
+        Rectangle { height: 25px; }
+        Text { height: 18px; text: "REPEAT"; color: #77776f; font-size: 10px; font-weight: 600; letter-spacing: 1.3px; }
+        Rectangle { height: 8px; }
+        HorizontalLayout {
+            height: 44px; spacing: 10px;
+            Rectangle {
+                background: #eeede7; border-radius: 8px;
+                HorizontalLayout { padding: 4px; spacing: 3px;
+                    for label[index] in ["Once", "Count", "Until stopped"] : Choice {
+                        label: label; selected: root.macro-repeat == index; enabled: !root.busy;
+                        chosen => { root.macro-repeat = index; }
+                    }
+                }
+            }
+            if root.macro-repeat == 1 : SpinBox { width: 104px; minimum: 1; maximum: 1000000; value <=> root.macro-runs; enabled: !root.busy; accessible-label: "Number of runs"; }
+        }
+        Rectangle { height: 23px; }
+        HorizontalLayout {
+            height: 20px;
+            Text { text: "PAUSE BETWEEN RUNS"; color: #77776f; font-size: 10px; font-weight: 600; letter-spacing: 1.3px; }
+            Rectangle { horizontal-stretch: 1; }
+            Text { text: "0–60,000 ms"; color: #8c8c83; font-size: 10px; }
+        }
+        Rectangle { height: 8px; }
+        Rectangle {
+            height: 44px; background: #ffffff; border-color: pause-input.has-focus ? #ee6440 : #deded5; border-width: 1px; border-radius: 8px;
+            opacity: root.busy ? 0.6 : 1;
+            HorizontalLayout {
+                padding-left: 14px; padding-right: 14px; spacing: 8px;
+                pause-input := TextInput {
+                    text <=> root.pause-text; enabled: !root.busy; font-size: 15px;
+                    color: #252522; vertical-alignment: center;
+                    input-type: number; single-line: true; horizontal-stretch: 1;
+                    accessible-label: "Pause between runs in milliseconds";
+                }
+                Text { text: "ms"; color: #77776f; font-size: 13px; vertical-alignment: center; }
+            }
+        }
+        }
         Rectangle { vertical-stretch: 1; min-height: 12px; }
         if root.shortcut-prompt : VerticalLayout {
             spacing: 8px;
@@ -160,17 +301,21 @@ export component AppWindow inherits Window {
         }
 
         Text {
-            height: 38px; text: root.notice != "" ? root.notice : "Clicks follow your cursor. Start with a 3-second countdown.";
+            height: 38px;
+            text: root.notice != "" ? root.notice
+                : root.recording ? "Keys go to Tap while recording. Shortcuts your desktop handles, like the start / stop key, aren't captured."
+                : root.mode == 1 ? "Record here, then focus the target app during the 3-second countdown. Keys go to whatever has focus."
+                : "Clicks follow your cursor. Start with a 3-second countdown.";
             wrap: word-wrap; color: root.notice != "" ? #a4482d : #83837a; font-size: 11px; vertical-alignment: center;
         }
         Rectangle { height: 10px; }
         Rectangle {
             height: 52px; border-radius: 9px;
-            background: root.running ? (start-touch.has-hover ? #33332d : #252522) : (start-touch.has-hover ? #df5634 : #ee6440);
+            background: root.busy ? (start-touch.has-hover ? #33332d : #252522) : (start-touch.has-hover ? #df5634 : #ee6440);
             animate background { duration: 120ms; }
             HorizontalLayout {
                 padding-left: 18px; padding-right: 18px;
-                Text { text: root.running ? (root.countdown > 0 ? "Cancel · " + root.countdown : "Stop clicking") : "Start clicking"; color: white; font-size: 14px; font-weight: 600; vertical-alignment: center; }
+                Text { text: root.main-action; color: white; font-size: 14px; font-weight: 600; vertical-alignment: center; }
                 Rectangle { horizontal-stretch: 1; }
                 if root.hotkey-available : Text { text: root.hotkey-label; color: #ffffff; opacity: 0.75; vertical-alignment: center; font-size: 11px; }
             }
@@ -179,22 +324,23 @@ export component AppWindow inherits Window {
             forward-focus: start-keyboard;
             start-touch := TouchArea { mouse-cursor: pointer; clicked => { start-keyboard.focus(); root.toggle(); } }
             start-keyboard := FocusScope {
+                focus-on-click: false;
                 key-pressed(event) => {
                     if event.text == " " || event.text == "\n" { root.toggle(); return accept; }
                     return reject;
                 }
             }
             accessible-role: button;
-            accessible-label: root.running ? "Stop clicking" : "Start clicking";
+            accessible-label: root.main-action;
             accessible-action-default => { root.toggle(); }
         }
         Rectangle { height: 16px; }
         HorizontalLayout {
             height: 18px; spacing: 7px;
-            Rectangle { width: 6px; height: 6px; border-radius: 3px; background: root.running ? #ee6440 : #a3a398; y: 6px; }
+            Rectangle { width: 6px; height: 6px; border-radius: 3px; background: root.busy ? #ee6440 : #a3a398; y: 6px; }
             Text { text: root.status; color: #77776f; font-size: 10px; vertical-alignment: center; }
             Rectangle { horizontal-stretch: 1; }
-            Text { text: root.clicks + " clicks"; color: #77776f; font-size: 10px; vertical-alignment: center; }
+            Text { text: root.clicks + (root.mode == 1 ? " runs" : " clicks"); color: #77776f; font-size: 10px; vertical-alignment: center; }
         }
     }
         key-pressed(event) => {

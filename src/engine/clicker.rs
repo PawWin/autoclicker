@@ -1,3 +1,5 @@
+//! Clicking at the cursor at a fixed interval.
+use super::{Command, Event, countdown, wait};
 use std::{sync::mpsc, time::Duration};
 
 #[derive(Clone, Copy, Debug)]
@@ -27,29 +29,7 @@ impl Config {
     }
 }
 
-pub enum Command {
-    Start(u64, Config),
-    Stop,
-    Shutdown,
-}
-pub enum Event {
-    Countdown(u64, i32),
-    Clicks(u64, u64),
-    Finished(u64),
-    Error(u64, String),
-}
-
-// Every wait is interruptible, including long intervals and the initial countdown.
-// Returning the received command preserves a new start or shutdown for the outer loop.
-fn wait(rx: &mpsc::Receiver<Command>, duration: Duration) -> Result<(), Command> {
-    match rx.recv_timeout(duration) {
-        Err(mpsc::RecvTimeoutError::Timeout) => Ok(()),
-        Err(mpsc::RecvTimeoutError::Disconnected) => Err(Command::Shutdown),
-        Ok(command) => Err(command),
-    }
-}
-
-fn session(
+pub fn session(
     id: u64,
     config: Config,
     rx: &mpsc::Receiver<Command>,
@@ -57,11 +37,7 @@ fn session(
     mut click: impl FnMut(usize) -> Result<(), String>,
     countdown_tick: Duration,
 ) -> Result<(), Command> {
-    for seconds in (1..=3).rev() {
-        let _ = tx.send(Event::Countdown(id, seconds));
-        wait(rx, countdown_tick)?;
-    }
-    let _ = tx.send(Event::Countdown(id, 0));
+    countdown(id, rx, tx, countdown_tick)?;
     let mut count = 0;
     loop {
         // Check cancellation before injecting input, including immediately after countdown.
@@ -73,42 +49,12 @@ fn session(
             return Ok(());
         }
         count += 1;
-        let _ = tx.send(Event::Clicks(id, count));
+        let _ = tx.send(Event::Progress(id, count));
         if config.limit.is_some_and(|limit| count >= limit) {
             let _ = tx.send(Event::Finished(id));
             return Ok(());
         }
         wait(rx, config.interval)?;
-    }
-}
-
-pub fn worker(rx: mpsc::Receiver<Command>, tx: mpsc::Sender<Event>) {
-    use crate::input::Input;
-    let mut pending = None;
-    loop {
-        let command = pending.take().or_else(|| rx.recv().ok());
-        match command {
-            Some(Command::Start(id, config)) => {
-                let mut input = match Input::new() {
-                    Ok(input) => input,
-                    Err(error) => {
-                        let _ = tx.send(Event::Error(id, error));
-                        continue;
-                    }
-                };
-                pending = session(
-                    id,
-                    config,
-                    &rx,
-                    &tx,
-                    |button| input.click(button),
-                    Duration::from_secs(1),
-                )
-                .err();
-            }
-            Some(Command::Stop) => {}
-            Some(Command::Shutdown) | None => break,
-        }
     }
 }
 
